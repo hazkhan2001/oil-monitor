@@ -101,3 +101,43 @@ def test_tiny_base_is_not_flagged_but_regime_change_is():
     flags = report.build_summary(pw, pd.DataFrame(), pd.DataFrame(), pd.DataFrame()) \
         .set_index("location").loc["Strait of Hormuz", "flags"]
     assert flags == "tanker transits -98% vs 1-year average"
+
+
+def test_portwatch_retries_a_rate_limit_then_succeeds():
+    """A 429 'too many requests' is waited out instead of failing the run."""
+    class Resp:
+        def __init__(self, payload):
+            self.status_code, self.ok, self._p = 200, True, payload
+        def raise_for_status(self):
+            pass
+        def json(self):
+            return self._p
+
+    answers = [Resp({"error": {"code": 429, "message": "Too many requests"}}),
+               Resp({"features": [{"attributes": {"date": "2026-12-14"}}]})]
+    class Session:
+        def get(self, url, params, timeout):
+            return answers.pop(0)
+
+    waits = []
+    page = portwatch._get_page(Session(), {}, "Strait of Hormuz", sleep=waits.append)
+    assert page["features"][0]["attributes"]["date"] == "2026-12-14"
+    assert waits == [60]
+
+
+def test_portwatch_gives_up_after_its_retries():
+    class Resp:
+        status_code, ok = 200, True
+        def raise_for_status(self):
+            pass
+        def json(self):
+            return {"error": {"code": 429}}
+    class Session:
+        def get(self, url, params, timeout):
+            return Resp()
+
+    import pytest
+    waits = []
+    with pytest.raises(RuntimeError):
+        portwatch._get_page(Session(), {}, "Strait of Hormuz", sleep=waits.append)
+    assert waits == list(portwatch.RETRY_WAITS)
