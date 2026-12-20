@@ -141,3 +141,64 @@ def test_portwatch_gives_up_after_its_retries():
     with pytest.raises(RuntimeError):
         portwatch._get_page(Session(), {}, "Strait of Hormuz", sleep=waits.append)
     assert waits == list(portwatch.RETRY_WAITS)
+
+
+def test_eia_retries_a_403_with_a_browser_user_agent():
+    """eia.gov's bot filter said 403 on Dec 19-20; a second try as a browser should get through."""
+    from monitor import eia_http
+
+    class Resp:
+        def __init__(self, code):
+            self.status_code = code
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise RuntimeError(self.status_code)
+
+    seen = []
+    class Session:
+        def get(self, url, timeout, headers):
+            seen.append(headers["User-Agent"])
+            return Resp(403 if len(seen) == 1 else 200)
+
+    waits = []
+    resp = eia_http.get("https://www.eia.gov/x.xls", Session(), sleep=waits.append)
+    assert resp.status_code == 200
+    assert seen == [eia_http.OWN_UA, eia_http.BROWSER_UA]
+    assert waits == [eia_http.RETRY_WAITS[0]]
+
+
+def test_eia_still_fails_loudly_when_every_try_is_refused():
+    import pytest
+    from monitor import eia_http
+
+    class Resp:
+        status_code = 403
+        def raise_for_status(self):
+            raise RuntimeError("403 Forbidden")
+    class Session:
+        def get(self, url, timeout, headers):
+            return Resp()
+
+    waits = []
+    with pytest.raises(RuntimeError):
+        eia_http.get("https://www.eia.gov/x.xls", Session(), sleep=waits.append)
+    assert waits == list(eia_http.RETRY_WAITS)
+
+
+def test_eia_does_not_retry_a_missing_file():
+    import pytest
+    from monitor import eia_http
+
+    class Resp:
+        status_code = 404
+        def raise_for_status(self):
+            raise RuntimeError("404")
+    calls = []
+    class Session:
+        def get(self, url, timeout, headers):
+            calls.append(1)
+            return Resp()
+
+    with pytest.raises(RuntimeError):
+        eia_http.get("https://www.eia.gov/x.xls", Session(), sleep=lambda s: None)
+    assert len(calls) == 1
