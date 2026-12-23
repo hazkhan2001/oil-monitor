@@ -101,3 +101,104 @@ def test_tiny_base_is_not_flagged_but_regime_change_is():
     flags = report.build_summary(pw, pd.DataFrame(), pd.DataFrame(), pd.DataFrame()) \
         .set_index("location").loc["Strait of Hormuz", "flags"]
     assert flags == "tanker transits -98% vs 1-year average"
+
+
+def test_portwatch_retries_a_rate_limit_then_succeeds():
+    """A 429 'too many requests' is waited out instead of failing the run."""
+    class Resp:
+        def __init__(self, payload):
+            self.status_code, self.ok, self._p = 200, True, payload
+        def raise_for_status(self):
+            pass
+        def json(self):
+            return self._p
+
+    answers = [Resp({"error": {"code": 429, "message": "Too many requests"}}),
+               Resp({"features": [{"attributes": {"date": "2026-12-14"}}]})]
+    class Session:
+        def get(self, url, params, timeout):
+            return answers.pop(0)
+
+    waits = []
+    page = portwatch._get_page(Session(), {}, "Strait of Hormuz", sleep=waits.append)
+    assert page["features"][0]["attributes"]["date"] == "2026-12-14"
+    assert waits == [60]
+
+
+def test_portwatch_gives_up_after_its_retries():
+    class Resp:
+        status_code, ok = 200, True
+        def raise_for_status(self):
+            pass
+        def json(self):
+            return {"error": {"code": 429}}
+    class Session:
+        def get(self, url, params, timeout):
+            return Resp()
+
+    import pytest
+    waits = []
+    with pytest.raises(RuntimeError):
+        portwatch._get_page(Session(), {}, "Strait of Hormuz", sleep=waits.append)
+    assert waits == list(portwatch.RETRY_WAITS)
+
+
+def test_eia_retries_a_403_with_a_browser_user_agent():
+    """eia.gov's bot filter said 403 on Dec 19-20; a second try as a browser should get through."""
+    from monitor import eia_http
+
+    class Resp:
+        def __init__(self, code):
+            self.status_code = code
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise RuntimeError(self.status_code)
+
+    seen = []
+    class Session:
+        def get(self, url, timeout, headers):
+            seen.append(headers["User-Agent"])
+            return Resp(403 if len(seen) == 1 else 200)
+
+    waits = []
+    resp = eia_http.get("https://www.eia.gov/x.xls", Session(), sleep=waits.append)
+    assert resp.status_code == 200
+    assert seen == [eia_http.OWN_UA, eia_http.BROWSER_UA]
+    assert waits == [eia_http.RETRY_WAITS[0]]
+
+
+def test_eia_still_fails_loudly_when_every_try_is_refused():
+    import pytest
+    from monitor import eia_http
+
+    class Resp:
+        status_code = 403
+        def raise_for_status(self):
+            raise RuntimeError("403 Forbidden")
+    class Session:
+        def get(self, url, timeout, headers):
+            return Resp()
+
+    waits = []
+    with pytest.raises(RuntimeError):
+        eia_http.get("https://www.eia.gov/x.xls", Session(), sleep=waits.append)
+    assert waits == list(eia_http.RETRY_WAITS)
+
+
+def test_eia_does_not_retry_a_missing_file():
+    import pytest
+    from monitor import eia_http
+
+    class Resp:
+        status_code = 404
+        def raise_for_status(self):
+            raise RuntimeError("404")
+    calls = []
+    class Session:
+        def get(self, url, timeout, headers):
+            calls.append(1)
+            return Resp()
+
+    with pytest.raises(RuntimeError):
+        eia_http.get("https://www.eia.gov/x.xls", Session(), sleep=lambda s: None)
+    assert len(calls) == 1

@@ -31,6 +31,33 @@ KEEP_COLUMNS = ["date", "portname", "n_total", "n_tanker", "n_container",
                 "n_dry_bulk", "n_general_cargo", "n_roro", "capacity_tanker", "capacity"]
 
 
+# PortWatch sometimes turns a request away for a moment: a 429 "too many
+# requests" (its message says to retry after 60 sec) or a stray 400. Both
+# clear up on their own, so we wait and ask again a few times before giving
+# up. `sleep` is a parameter so the tests can skip the real waiting.
+RETRY_WAITS = (60, 60, 120)   # seconds to wait before attempt 2, 3 and 4
+
+
+def _get_page(session, params: dict, portname: str, sleep=time.sleep) -> dict:
+    """One page of results, retrying when PortWatch briefly refuses."""
+    for attempt, wait in enumerate((*RETRY_WAITS, None), start=1):
+        resp = session.get(BASE_URL, params=params, timeout=60)
+        if resp.status_code < 500 and resp.status_code not in (400, 429):
+            resp.raise_for_status()
+        payload = resp.json() if resp.ok else {"error": {"code": resp.status_code}}
+        error = payload.get("error")
+        if not error:
+            return payload
+        code = error.get("code") if isinstance(error, dict) else None
+        if code not in (400, 429) and not (isinstance(code, int) and code >= 500):
+            break                     # a real mistake in the query: don't retry
+        if wait is None:
+            break                     # out of attempts
+        print(f"PortWatch said {code} for {portname} (attempt {attempt}); retrying in {wait}s")
+        sleep(wait)
+    raise RuntimeError(f"PortWatch error for {portname}: {error}")
+
+
 def fetch_chokepoint(portname: str, first_year: int, session=requests) -> list[dict]:
     """Download every daily row for one chokepoint, page by page."""
     rows, offset = [], 0
@@ -44,11 +71,7 @@ def fetch_chokepoint(portname: str, first_year: int, session=requests) -> list[d
             "returnGeometry": "false",
             "f": "json",
         }
-        resp = session.get(BASE_URL, params=params, timeout=60)
-        resp.raise_for_status()
-        payload = resp.json()
-        if "error" in payload:
-            raise RuntimeError(f"PortWatch error for {portname}: {payload['error']}")
+        payload = _get_page(session, params, portname)
         features = payload.get("features", [])
         rows.extend(f["attributes"] for f in features)
         if not payload.get("exceededTransferLimit", False) or not features:

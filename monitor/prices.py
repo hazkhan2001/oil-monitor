@@ -16,6 +16,8 @@ import io
 import pandas as pd
 import requests
 
+from monitor import eia_http
+
 URLS = {
     "brent": "https://www.eia.gov/dnav/pet/hist_xls/RBRTEd.xls",
     "wti": "https://www.eia.gov/dnav/pet/hist_xls/RWTCd.xls",
@@ -23,8 +25,7 @@ URLS = {
 
 
 def _one(url: str, name: str, session=requests) -> pd.DataFrame:
-    resp = session.get(url, timeout=60, headers={"User-Agent": "oil-monitor/1.0"})
-    resp.raise_for_status()
+    resp = eia_http.get(url, session)
     raw = pd.read_excel(io.BytesIO(resp.content), sheet_name="Data 1", skiprows=2)
     df = raw.iloc[:, :2].copy()
     df.columns = ["date", name]

@@ -42,6 +42,9 @@ jobs:
         run: |
           git config user.name "oil-monitor-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # No pass this hour means no recording, and once the daily job has
+          # used up every old file the folder is gone, so `git add` would fail.
+          [ -d state/ais ] || { echo "no recording this hour"; exit 0; }
           git add state/ais
           git diff --cached --quiet && exit 0
           git commit -m "ais: recording $(date -u +%FT%H%M)"
