@@ -7,5 +7,5 @@ Drafted from the existing sheet and brief. Owner: correct anything that is off.
   from the JSON file. Nobody retypes a price.
 - **Plain-English flags** next to z-scores, so a row makes sense without a legend.
 - **Sources listed at the bottom, data problems shown on the page.**
-- **No em dashes.**
+- **Writing should not sound predictable or AI-written.** Em dashes are fine where they fit.
 - **Maps use real imagery**, never generated-looking ones.

@@ -2,8 +2,9 @@
 
 Read `README.md` for the code map and `brief/MORNING.md` for the morning run.
 
-- The owner is learning Python. Explain new syntax and why
-  the code is structured the way it is. Existing files carry `LESSON:` notes; keep that habit.
+- No syntax lessons. When something is built or changed, end with a short
+  architecture note: the overall design, what was added, where it sits and why.
+  Existing `LESSON:` comments can stay; do not add new ones.
 - Never estimate or fill a missing number. Say it is missing.
 - Each data source runs in its own step, so one failure is logged in `Run_Log`
   and does not stop the rest.
