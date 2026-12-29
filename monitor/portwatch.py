@@ -121,14 +121,49 @@ def find_gaps(df: pd.DataFrame) -> list[str]:
     return problems
 
 
+SECOND_PASS_WAIT = 300   # seconds to leave the service alone before going back
+
+
+def fetch_all(portnames: list[str], first_year: int, sleep=time.sleep) -> tuple[list, dict]:
+    """Every chokepoint that will download, and the errors for those that will not.
+
+    One refusal must not throw away the others. Two refusals in a row mean the
+    service is busy, so stop asking, wait, and go back once for what is missing.
+    """
+    got, failed, in_a_row = [], {}, 0
+    for name in portnames:
+        if in_a_row >= 2:
+            failed[name] = "not tried: service busy"
+            continue
+        try:
+            got.append(fetch_chokepoint(name, first_year))
+            in_a_row = 0
+        except (RuntimeError, requests.RequestException) as exc:
+            failed[name] = str(exc)
+            in_a_row += 1
+    if failed:
+        sleep(SECOND_PASS_WAIT)
+        for name in list(failed):
+            try:
+                got.append(fetch_chokepoint(name, first_year))
+                del failed[name]
+            except (RuntimeError, requests.RequestException) as exc:
+                failed[name] = str(exc)
+                break
+    return got, failed
+
+
 def pull(portnames: list[str], first_year: int) -> tuple[pd.DataFrame, list[str]]:
     """Fetch, clean and enrich all chokepoints. Returns (table, warnings)."""
-    frames = [to_dataframe(fetch_chokepoint(n, first_year)) for n in portnames]
+    got, failed = fetch_all(portnames, first_year)
+    if failed and not any(got):
+        raise RuntimeError(f"PortWatch refused every chokepoint: {next(iter(failed.values()))}")
+    frames = [to_dataframe(rows) for rows in got]
     frames = [f for f in frames if not f.empty]
     if not frames:
         return pd.DataFrame(), ["PortWatch returned no rows"]
     data = pd.concat(frames, ignore_index=True)
-    warnings = find_gaps(data)
+    warnings = find_gaps(data) + [f"{n}: not downloaded today ({e[:120]})" for n, e in failed.items()]
     out = add_metrics(data)
     for col in out.columns:
         if out[col].dtype.kind == "f":

@@ -228,3 +228,19 @@ def test_eia_api_pages_through_history_and_hides_the_key():
     with pytest.raises(RuntimeError) as err:
         eia_api.series("r/", "X", "daily", "SECRET", Session(Resp(403)))
     assert "SECRET" not in str(err.value)
+
+
+def test_one_refused_chokepoint_keeps_the_others_and_is_tried_again(monkeypatch):
+    calls = []
+
+    def fake(name, first_year):
+        calls.append(name)
+        if name == "B" and calls.count("B") == 1:
+            raise RuntimeError("429")
+        return [{"date": "2026-12-14", "portname": name}]
+
+    monkeypatch.setattr(portwatch, "fetch_chokepoint", fake)
+    waits = []
+    got, failed = portwatch.fetch_all(["A", "B", "C"], 2025, sleep=waits.append)
+    assert len(got) == 3 and not failed
+    assert calls == ["A", "B", "C", "B"] and waits == [portwatch.SECOND_PASS_WAIT]
