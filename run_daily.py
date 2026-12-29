@@ -29,12 +29,13 @@ from pathlib import Path
 import pandas as pd
 
 import config
-from monitor import ais, behavior, copernicus, detect, landmask, optical, prices, passes, portwatch, report, state, storage, visual
+from monitor import learn, scoreboard, ais, behavior, copernicus, detect, landmask, optical, prices, passes, portwatch, report, state, storage, visual
 from monitor.sheets import SheetWriter
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "output"
 AIS_DIR = state.STATE_DIR / "ais"
+CHIPS = state.STATE_DIR / "chips"
 NOW = datetime.now(timezone.utc)
 LOG: list[dict] = []
 
@@ -71,10 +72,21 @@ def load_ais_near(when: datetime, aoi_key: str) -> pd.DataFrame:
     return df[df["aoi"] == aoi_key]
 
 
-def process_sea_scene(aoi, scene, raster, memory) -> tuple[dict, pd.DataFrame]:
+def process_sea_scene(aoi, scene, raster, memory, samples=None, model=None) -> tuple[dict, pd.DataFrame]:
     px = aoi.resolution_m
     sea = landmask.sea_mask(raster, aoi.land_buffer_m, px)
-    dets = detect.detect_ships(raster, sea, px)
+    cands = detect.find_candidates(raster, sea, px)
+    dets = detect.drop_faint(cands)
+    n_learned = None
+    if model is not None and len(cands):
+        n_learned = int((learn.predict(model, cands[learn.FEATURES].to_numpy(float)) > 0.5).sum())
+    if samples is not None:
+        for _, c in learn.sample(cands, scene.scene_id).iterrows():
+            name = f"{aoi.key}_{scene.scene_id}_{int(c['row'])}_{int(c['col'])}.png"
+            visual.crop(raster, c, CHIPS / name)
+            samples.append({"id": name[:-4], "aoi": aoi.key,
+                            "scene_time": scene.start.strftime("%Y-%m-%d %H:%M"),
+                            **{f: c[f] for f in learn.FEATURES}, "picture": learn.CHIP_URL + name, "label": ""})
     # Only well-covered scenes update the memory of where bright things sit.
     full_cover = (raster.valid & sea).sum() >= 0.8 * sea.sum()
     dets = detect.flag_persistent(aoi.key, dets, memory, record=bool(full_cover))
@@ -95,6 +107,7 @@ def process_sea_scene(aoi, scene, raster, memory) -> tuple[dict, pd.DataFrame]:
         "sea_km2": round(sea.sum() * (px / 1000) ** 2, 1),
         "n_detections": len(dets), "n_vessels": len(moving),
         "detector": config.DETECTOR_VERSION,
+        "n_rejected_faint": len(cands) - len(dets), "n_learned_model": n_learned,
         "n_large_150m": int((moving["length_m"] >= 150).sum()) if len(moving) else 0,
         "n_persistent": int(dets["persistent"].sum()) if len(dets) else 0,
         "ais_recorded": bool(len(ais_raw)), "ais_ships_in_box": len(ais_now),
@@ -133,6 +146,11 @@ def step_sar(sheet: SheetWriter) -> None:
     memory = state.load("persistent", {})
     month = NOW.strftime("%Y-%m")
     sar_rows, dark_rows, storage_rows = [], [], []
+    labels = sheet.read("Labels")
+    model, note = learn.train(labels)
+    log("learn", "ok", note)
+    unlabelled = 0 if labels.empty else int((labels["label"].astype(str).str.strip() == "").sum())
+    samples = [] if unlabelled < learn.MAX_UNLABELLED else None
     try:
         for aoi in config.AOIS:
             try:
@@ -164,7 +182,7 @@ def step_sar(sheet: SheetWriter) -> None:
                     visual.quicklook(raster, None, OUT / "quicklooks" / f"{aoi.key}_{scene.scene_id}.png")
                     log(f"storage {aoi.key}", "ok", f"{scene.scene_id} bright_frac={m.get('bright_frac')}")
                 else:
-                    summary, dark = process_sea_scene(aoi, scene, raster, memory)
+                    summary, dark = process_sea_scene(aoi, scene, raster, memory, samples, model)
                     sar_rows.append(summary)
                     if len(dark):
                         dark_rows.append(dark)
@@ -177,6 +195,12 @@ def step_sar(sheet: SheetWriter) -> None:
         state.save("pu_usage", pu_usage)
         state.save("persistent", memory)
 
+    if samples:
+        new = pd.DataFrame(samples)
+        old = sheet.read("Labels")          # re-read so labels typed meanwhile survive
+        if not old.empty:
+            new = new[~new["id"].isin(old["id"])]
+        sheet.replace("Labels", pd.concat([old, new.astype(str)], ignore_index=True))
     if sar_rows:
         sheet.upsert("SAR_Detections", pd.DataFrame(sar_rows), keys=["aoi", "scene_id"], sort_by=["scene_time", "aoi"])
         sheet.replace("SAR_Detections", report.add_sar_zscores(sheet.read("SAR_Detections")))
@@ -319,6 +343,16 @@ def retract_unknown_dark(sheet: SheetWriter) -> None:
             sheet.replace("Dark_Candidates", keep.reset_index(drop=True))
 
 
+def step_scoreboard(sheet: SheetWriter) -> None:
+    reference = sheet.read("Reference")
+    if not len(reference.columns):          # first run: lay down the headings
+        sheet.replace("Reference", pd.DataFrame(columns=scoreboard.REFERENCE_COLUMNS))
+    board = scoreboard.build(sheet.read("SAR_Detections"), sheet.read("Chokepoints_Daily"), reference)
+    if not board.empty:
+        sheet.replace("Scoreboard", board)
+    log("scoreboard", "ok", f"{len(board)} location-weeks")
+
+
 def step_summary(sheet: SheetWriter) -> None:
     retract_unknown_dark(sheet)
     summary = report.build_summary(sheet.read("Chokepoints_Daily"), sheet.read("SAR_Detections"),
@@ -331,7 +365,7 @@ def step_summary(sheet: SheetWriter) -> None:
 
 
 STEPS = {"portwatch": step_portwatch, "sar": step_sar, "eia": step_eia, "prices": step_prices,
-         "optical": step_optical, "behavior": step_behavior, "passes": step_passes, "summary": step_summary}
+         "optical": step_optical, "behavior": step_behavior, "passes": step_passes, "scoreboard": step_scoreboard, "summary": step_summary}
 
 
 def main() -> int:

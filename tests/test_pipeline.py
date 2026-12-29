@@ -23,6 +23,7 @@ def test_full_daily_run_offline(tmp_path, monkeypatch, local_sheet):
     now = datetime(2026, 10, 21, 10, 30, tzinfo=timezone.utc)
     monkeypatch.setattr(run_daily, "NOW", now)
     monkeypatch.setattr(run_daily, "OUT", tmp_path / "output")
+    monkeypatch.setattr(run_daily, "CHIPS", tmp_path / "state" / "chips")
     monkeypatch.setattr(state, "STATE_DIR", tmp_path / "state")
     monkeypatch.setattr(run_daily, "AIS_DIR", tmp_path / "state" / "ais")
     monkeypatch.setattr(run_daily, "LOG", [])
@@ -74,7 +75,7 @@ def test_full_daily_run_offline(tmp_path, monkeypatch, local_sheet):
         pd.DataFrame(ais_rows).to_csv(fh, index=False)
 
     import sys
-    monkeypatch.setattr(sys, "argv", ["run_daily.py", "--only", "portwatch,sar,eia,summary"])
+    monkeypatch.setattr(sys, "argv", ["run_daily.py", "--only", "portwatch,sar,eia,scoreboard,summary"])
     code = run_daily.main()
 
     sar = local_sheet.read("SAR_Detections")

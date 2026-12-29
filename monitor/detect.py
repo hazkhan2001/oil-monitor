@@ -104,24 +104,32 @@ def blobs_to_table(mask: np.ndarray, db: np.ndarray, raster, pixel_m: float) -> 
     return pd.DataFrame(rows, columns=["lat", "lon", "row", "col", "n_pixels", "length_m", "peak_db"])
 
 
-def detect_ships(raster, sea: np.ndarray, pixel_m: float) -> pd.DataFrame:
-    """Full pipeline: CFAR on sea pixels, then blob table."""
+def find_candidates(raster, sea: np.ndarray, pixel_m: float) -> pd.DataFrame:
+    """Everything CFAR flags, with each target's contrast against nearby sea."""
     water = raster.valid & sea
     mask = cfar_mask(raster.db, water)
-    return drop_faint(blobs_to_table(mask, raster.db, raster, pixel_m), raster.db, water)
+    return add_contrast(blobs_to_table(mask, raster.db, raster, pixel_m), raster.db, water)
 
 
-def drop_faint(dets: pd.DataFrame, db: np.ndarray, water: np.ndarray,
-               min_contrast: float = config.MIN_CONTRAST_DB,
-               half: int = config.CONTRAST_HALF_PX) -> pd.DataFrame:
-    """Keep targets whose peak stands well above the median of the sea nearby."""
-    keep = []
+def detect_ships(raster, sea: np.ndarray, pixel_m: float) -> pd.DataFrame:
+    """Full pipeline: the candidates that stand out clearly enough to count."""
+    return drop_faint(find_candidates(raster, sea, pixel_m))
+
+
+def drop_faint(cands: pd.DataFrame, min_contrast: float = config.MIN_CONTRAST_DB) -> pd.DataFrame:
+    return cands[cands["contrast_db"] >= min_contrast].reset_index(drop=True)
+
+
+def add_contrast(dets: pd.DataFrame, db: np.ndarray, water: np.ndarray,
+                 half: int = config.CONTRAST_HALF_PX) -> pd.DataFrame:
+    """contrast_db = a target's peak minus the median of the sea around it."""
+    contrast = []
     for d in dets.itertuples():
         box = (slice(max(0, d.row - half), d.row + half + 1),
                slice(max(0, d.col - half), d.col + half + 1))
         sea_db = db[box][water[box]]
-        keep.append(bool(sea_db.size) and d.peak_db - float(np.median(sea_db)) >= min_contrast)
-    return dets[np.array(keep, dtype=bool)].reset_index(drop=True)
+        contrast.append(round(d.peak_db - float(np.median(sea_db)), 1) if sea_db.size else 0.0)
+    return dets.assign(contrast_db=np.array(contrast, dtype=float))
 
 
 # --------------------------------------------------------------------------

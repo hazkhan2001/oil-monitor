@@ -104,3 +104,9 @@ python run_daily.py --only portwatch,eia    # needs internet; writes output/shee
 | `tests/` | 34 tests incl. a full offline run | fixtures, monkeypatching, synthetic data |
 
 Data credits: IMF PortWatch; Copernicus Sentinel data (ESA/EU); AISstream.io; U.S. EIA.
+
+## Checking itself
+
+- `Scoreboard`: week-on-week direction of radar counts against PortWatch and against calls you type into `Reference` (week_of, location, up/down, source).
+- `Labels`: candidate targets with pictures. Type `ship` or `noise`. After 50 (10 of each) a small model trains daily and reports beside the fixed threshold; it changes no counts.
+- `EIA_API_KEY` (repository secret, free from eia.gov/opendata): downloads Cushing and Brent/WTI from the API.
