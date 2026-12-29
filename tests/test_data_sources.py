@@ -202,3 +202,29 @@ def test_eia_does_not_retry_a_missing_file():
     with pytest.raises(RuntimeError):
         eia_http.get("https://www.eia.gov/x.xls", Session(), sleep=lambda s: None)
     assert len(calls) == 1
+
+
+def test_eia_api_pages_through_history_and_hides_the_key():
+    import pytest
+    from monitor import eia_api
+
+    class Resp:
+        def __init__(self, code, rows=()):
+            self.status_code, self.rows = code, list(rows)
+        def json(self):
+            return {"response": {"data": self.rows}}
+
+    class Session:
+        def __init__(self, *responses):
+            self.responses, self.offsets = list(responses), []
+        def get(self, url, params, timeout):
+            self.offsets.append(params["offset"])
+            return self.responses.pop(0)
+
+    row = {"period": "2026-12-18", "value": "81.5"}
+    s = Session(Resp(200, [row] * eia_api.PAGE), Resp(200, [row]))
+    df = eia_api.series("r/", "X", "daily", "SECRET", s)
+    assert len(df) == eia_api.PAGE + 1 and s.offsets == [0, eia_api.PAGE]
+    with pytest.raises(RuntimeError) as err:
+        eia_api.series("r/", "X", "daily", "SECRET", Session(Resp(403)))
+    assert "SECRET" not in str(err.value)

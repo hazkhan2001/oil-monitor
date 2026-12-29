@@ -94,6 +94,7 @@ def process_sea_scene(aoi, scene, raster, memory) -> tuple[dict, pd.DataFrame]:
         "relative_orbit": scene.relative_orbit,
         "sea_km2": round(sea.sum() * (px / 1000) ** 2, 1),
         "n_detections": len(dets), "n_vessels": len(moving),
+        "detector": config.DETECTOR_VERSION,
         "n_large_150m": int((moving["length_m"] >= 150).sum()) if len(moving) else 0,
         "n_persistent": int(dets["persistent"].sum()) if len(dets) else 0,
         "ais_recorded": bool(len(ais_raw)), "ais_ships_in_box": len(ais_now),

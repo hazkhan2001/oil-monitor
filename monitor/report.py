@@ -34,7 +34,11 @@ def add_sar_zscores(sar: pd.DataFrame) -> pd.DataFrame:
     df = sar.copy()
     df["n_vessels"] = pd.to_numeric(df["n_vessels"], errors="coerce")
     df = df.sort_values("scene_time")
-    grp = df.groupby(["aoi", "orbit_direction"])["n_vessels"]
+    # Rows written before the column existed came from detector 1. Never compare
+    # counts across detector versions.
+    version = df["detector"] if "detector" in df else pd.Series(1, index=df.index)
+    df["detector"] = pd.to_numeric(version, errors="coerce").fillna(1).astype(int)
+    grp = df.groupby(["aoi", "orbit_direction", "detector"])["n_vessels"]
     mean = grp.transform(lambda s: s.shift().rolling(10, min_periods=4).mean())
     std = grp.transform(lambda s: s.shift().rolling(10, min_periods=4).std())
     df["n_vessels_avg_prev10"] = mean.round(1)

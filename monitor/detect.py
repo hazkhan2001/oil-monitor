@@ -106,8 +106,22 @@ def blobs_to_table(mask: np.ndarray, db: np.ndarray, raster, pixel_m: float) -> 
 
 def detect_ships(raster, sea: np.ndarray, pixel_m: float) -> pd.DataFrame:
     """Full pipeline: CFAR on sea pixels, then blob table."""
-    mask = cfar_mask(raster.db, raster.valid & sea)
-    return blobs_to_table(mask, raster.db, raster, pixel_m)
+    water = raster.valid & sea
+    mask = cfar_mask(raster.db, water)
+    return drop_faint(blobs_to_table(mask, raster.db, raster, pixel_m), raster.db, water)
+
+
+def drop_faint(dets: pd.DataFrame, db: np.ndarray, water: np.ndarray,
+               min_contrast: float = config.MIN_CONTRAST_DB,
+               half: int = config.CONTRAST_HALF_PX) -> pd.DataFrame:
+    """Keep targets whose peak stands well above the median of the sea nearby."""
+    keep = []
+    for d in dets.itertuples():
+        box = (slice(max(0, d.row - half), d.row + half + 1),
+               slice(max(0, d.col - half), d.col + half + 1))
+        sea_db = db[box][water[box]]
+        keep.append(bool(sea_db.size) and d.peak_db - float(np.median(sea_db)) >= min_contrast)
+    return dets[np.array(keep, dtype=bool)].reset_index(drop=True)
 
 
 # --------------------------------------------------------------------------

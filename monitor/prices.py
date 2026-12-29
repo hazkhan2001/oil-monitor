@@ -12,11 +12,12 @@ table, so one missing day in a series doesn't delete the other's row.
 from __future__ import annotations
 
 import io
+import os
 
 import pandas as pd
 import requests
 
-from monitor import eia_http
+from monitor import eia_api, eia_http
 
 URLS = {
     "brent": "https://www.eia.gov/dnav/pet/hist_xls/RBRTEd.xls",
@@ -34,6 +35,14 @@ def _one(url: str, name: str, session=requests) -> pd.DataFrame:
     return df.dropna(subset=["date"])
 
 
+SERIES = {"brent": "RBRTE", "wti": "RWTC"}
+
+
+def _one_api(name: str, key: str, session=requests) -> pd.DataFrame:
+    df = eia_api.series("petroleum/pri/spt/data/", SERIES[name], "daily", key, session)
+    return df.rename(columns={"value": name})
+
+
 def combine(brent: pd.DataFrame, wti: pd.DataFrame) -> pd.DataFrame:
     df = brent.merge(wti, on="date", how="outer").sort_values("date")
     df["brent_wti_spread"] = (df["brent"] - df["wti"]).round(2)   # Brent minus WTI, dollars a barrel
@@ -42,4 +51,6 @@ def combine(brent: pd.DataFrame, wti: pd.DataFrame) -> pd.DataFrame:
 
 
 def fetch(session=requests) -> pd.DataFrame:
+    if key := os.environ.get("EIA_API_KEY"):
+        return combine(*(_one_api(k, key, session) for k in ("brent", "wti")))
     return combine(*(_one(URLS[k], k, session) for k in ("brent", "wti")))

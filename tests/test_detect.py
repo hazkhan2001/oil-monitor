@@ -64,3 +64,17 @@ def test_landmask_sees_land_at_hormuz():
     r = Raster(db=np.zeros((200, 250), np.float32), valid=np.ones((200, 250), bool), bbox=aoi.bbox, pu_spent=0)
     sea = landmask.sea_mask(r, 1500, pixel_m=200)
     assert 0.2 < sea.mean() < 0.95   # Musandam and the Iranian islands are in the box
+
+
+def test_rough_sea_texture_is_not_counted_as_ships():
+    """Choppy water: speckle times patchy brightness, which fooled plain CFAR."""
+    rng = np.random.default_rng(3)
+    raster = make_scene(SHIPS)
+    ship = raster.db > 0
+    power = 10 ** (-15 / 10) * rng.gamma(4.0, 0.25, raster.db.shape) * rng.gamma(3.0, 1 / 3.0, raster.db.shape)
+    raster.db = np.where(ship, raster.db, 10 * np.log10(power)).astype(np.float32)
+    sea = np.ones(raster.db.shape, bool)
+    plain = detect.blobs_to_table(detect.cfar_mask(raster.db, sea), raster.db, raster, 20)
+    dets = detect.detect_ships(raster, sea, pixel_m=20)
+    assert len(plain) > 3 * len(SHIPS)
+    assert len(dets) == len(SHIPS), dets

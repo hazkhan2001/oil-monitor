@@ -28,12 +28,13 @@ way between the surrounding Fridays.
 from __future__ import annotations
 
 import io
+import os
 
 import numpy as np
 import pandas as pd
 import requests
 
-from monitor import eia_http
+from monitor import eia_api, eia_http
 
 EIA_CUSHING_XLS = "https://www.eia.gov/dnav/pet/hist_xls/W_EPC0_SAX_YCUOK_MBBLw.xls"
 BRIGHT_DB = 0.0
@@ -66,6 +67,9 @@ def add_orbit_zscores(df: pd.DataFrame, col: str = "bright_frac") -> pd.DataFram
 
 def fetch_cushing_stocks(session=requests) -> pd.DataFrame:
     """EIA weekly Cushing crude stocks (thousand barrels), as date/stocks."""
+    if key := os.environ.get("EIA_API_KEY"):
+        df = eia_api.series("petroleum/stoc/wstk/data/", "W_EPC0_SAX_YCUOK_MBBL", "weekly", key, session)
+        return df.rename(columns={"value": "cushing_kbbl"}).dropna().reset_index(drop=True)
     resp = eia_http.get(EIA_CUSHING_XLS, session)
     raw = pd.read_excel(io.BytesIO(resp.content), sheet_name="Data 1", skiprows=2)
     df = raw.iloc[:, :2].copy()

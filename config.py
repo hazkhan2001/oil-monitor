@@ -94,6 +94,12 @@ CFAR_GUARD_PX = 4          # half-width of the "don't look here" box around a pi
 CFAR_BACKGROUND_PX = 14    # half-width of the box used to measure the local sea
 CFAR_K = 5.0               # how many standard deviations above the sea = target
 MIN_TARGET_DB = -10.0      # targets must also be at least this bright
+# A target's brightest pixel must be this far above the typical (median) sea
+# around it. Rough-sea speckle clears the CFAR test but rarely this one.
+# Provisional: tuned on preview pictures, not yet on raw radar.
+MIN_CONTRAST_DB = 14.0
+CONTRAST_HALF_PX = 25      # half-width of the box used for that median
+DETECTOR_VERSION = 2       # bump when counts stop being comparable with old rows
 MIN_TARGET_PIXELS = 2      # ignore single-pixel speckle spikes
 MAX_TARGET_LENGTH_M = 600  # longer blobs are clutter, not ships
 
